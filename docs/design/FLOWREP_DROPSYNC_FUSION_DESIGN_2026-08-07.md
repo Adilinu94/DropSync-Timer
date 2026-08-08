@@ -337,8 +337,9 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 3. DataStore `exercise_rest_prefs` pro Übung default 90s.
 4. UI Train Chip Sheet eigene Übungen + Neue anlegen Dialog, Gewicht Feld mit zuletzt Platzhalter + +/- 2.5 Chip, TalkBack Labels.
 5. PR Volumen Use Case max `weightMg * reps` je Übung, Volumen Summe pro Tag für Verlauf.
+6. Vorhandenen DropSync-Code für Routinen und Fortschritts-Klassifizierung entfernen (u. a. `feature/workout/.../RoutineScreens.kt`, `RoutineViewModels.kt`, `domain/workout/.../RoutineExpander.kt`, `ProgressAnalysis.kt`, `feature/workout/.../ProgressScreens.kt`, `ProgressViewModels.kt`) inklusive zugehöriger Tests — löschen, nicht nur unverdrahtet lassen. Voller wegfallender Funktionsumfang in `WORKOUT_FUNKTIONEN_AUSBAU_PLAN.md` Phasen A-F dokumentiert.
 
-**Verifikation:** Anlegen 5 Start Übungen, Sätze speichern, nach Neustart da, PR wechselt bei höherem Volumen.
+**Verifikation:** Anlegen 5 Start Übungen, Sätze speichern, nach Neustart da, PR wechselt bei höherem Volumen. Routinen-Code nicht mehr im Build (kein Vorkommen von `RoutineScreens`/`RoutineExpander` mehr im Projekt).
 
 ---
 
@@ -369,10 +370,11 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 3. Portiere FlowRep WorkoutEngine und PCA Kalibrierung nach Kotlin, persist pro Übung+Gerät, Calibration Wizard Screen 3 langsame Reps 20-30s.
 4. Hilt Module bindet Sensor nur wenn Chip verbunden, sonst Fake Provider für manuelles +/-.
 5. Train Waveform speist Live Samples aus Provider + Blitz bei Peak.
+6. Neue Zähl-Pipeline (`ExerciseEngine`/`PeakDetector`/`PhaseValidator`/`TemplateMatcher`) zusätzlich nach Kotlin portieren, ausschließlich im Shadow-Modus wie im aktuellen FlowRep-Verhalten (`_useNewPipeline=false`, Shadow läuft automatisch mit sobald ein Kalibrierungsprofil vorliegt, zählt aber nicht live). Vorher in FlowRep den bekannten Befund-C-Fix anwenden (`rep_counter.dart`: `TemplateMatcher.match()` zurück auf `peak.window` statt erweitertem `window`, ein Zeiler — Details in `docs/archive/umbauplan/PHASE_VALIDATOR_FIX_AUDIT_2026-08-05.md` Abschnitt 7). Freischalten als live zählende Methode erst nach eigenem Shadow-DoD, siehe Abschnitt 11b.
 
 **Dateien neu:** `domain/sensor/*`, `data/sensor/*`, `feature/train/calibration/*`
 
-**Verifikation:** Mit M5 live 12.5Hz Batches, Parsen grün, Kalibrierung speichert Häkchen, M5 BtnA mit Check.
+**Verifikation:** Mit M5 live 12.5Hz Batches, Parsen grün, Kalibrierung speichert Häkchen, M5 BtnA mit Check. Shadow-Pipeline läuft parallel mit, zählt sichtbar nirgends live.
 
 ---
 
@@ -515,6 +517,26 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 
 ---
 
+## 11b. Shadow-DoD Neue Zähl-Pipeline (vor `_useNewPipeline`-Äquivalent = true)
+
+Betrifft die in Phase 4, Schritt 6 portierte `ExerciseEngine`/`PeakDetector`/`PhaseValidator`/`TemplateMatcher`-Pipeline. Läuft ab Portierung im Shadow-Modus (beobachtet mit, zählt nicht live). Für die vergleichbare `DirectionalGpShadow`-Pipeline existiert bereits ein Hardware-Gate mit konkreten Freigabe-Szenarien (`docs/design/DIRECTIONAL_GP_SHADOW_ROLLOUT_2026-07-27.md`) — das Äquivalent für diese Pipeline war bisher nirgends definiert, nur als Regel referenziert (`docs/Version1.0/13_OFFENE_PUNKTE.md` B5/G7: "nicht ohne Shadow-DoD"). Hiermit nachgeholt.
+
+**Vorbedingung:** Befund-C-Fix (Phase 4, Schritt 6) angewendet und mit echtem `flutter test`-Lauf verifiziert, nicht nur per Code-Audit als erledigt betrachtet.
+
+**Freigabe-Szenarien** (alle auf echter M5StickC-Plus2-Hardware, nicht Simulation):
+
+1. Alle 5 bestätigten Übungen (Bizeps-Curl, Iso-Lateral Front Lat Pulldown, Iso-Lateral Incline Press, Plate Loaded Iso-Lateral Row, Scott/Preacher Curls) ohne Kalibrierungsprofil (`noTemplate=true`) — Rep-Diff = 0 gegenüber der Legacy-Engine.
+2. Dieselben 5 Übungen nach echter Kalibrierung mit aktivem Template — der Fall, in dem Befund C überhaupt erst wirkt, muss separat am Gerät nachgemessen werden, nicht nur als per Code-Audit behoben gelten.
+3. Langsame Wiederholungen (ursprünglicher Auslöser von Problem 2) — vollständige exzentrische Phase im Fenster erfasst, keine vorzeitige Ablehnung.
+4. Sensor-Reconnect mitten in der Session.
+5. Übungswechsel mit unterschiedlichen Kalibrierungsprofilen in derselben Session — kein Template-Übersprechen zwischen Übungen.
+
+**Zusätzlich offen, nicht Teil der Szenarien selbst:** Es gibt aktuell keine automatisierte Vergleichs-/Diff-Logik zwischen Shadow- und Live-Zählung — nur die CSV-Aufnahme (`csv_session_recorder.dart`) existiert, keine Auswertung darauf. Muss vor oder während der Szenario-Läufe gebaut werden, sonst lassen sich die Kriterien oben nicht objektiv prüfen.
+
+**Gate:** Erst wenn alle 5 Szenarien über mehrere unabhängige Sessions ein Rep-Diff von 0 zeigen (oder jede Abweichung dokumentiert und einzeln von Adi freigegeben ist), darf die neue Pipeline live zählen. Bis dahin bleibt sie reine Beobachtung — exakt wie in FlowRep heute.
+
+---
+
 ## 12. Phasen-Reihenfolge (angepasst nach Super-KI Review)
 
 Grundprinzip: Erst Audio-Grundlage mit manuellem Marker beweisen, dann Crossfade, dann TTS/Gain, dann Waveform, Auto-Erkennung und Skalierung ans Ende. Kein Feature bauen, dessen Fundament nicht steht.
@@ -525,7 +547,7 @@ Grundprinzip: Erst Audio-Grundlage mit manuellem Marker beweisen, dann Crossfade
 | 1 | Designsystem Schwarz/Weiß/Lime | Screens hell/dunkel |
 | 2 | Übungen + flaches Satz-Log | Sätze gespeichert, PR |
 | 3 | Pausen Timer + Notification + Service | Timer im Hintergrund |
-| 4 | Sensor Stack Portierung | BLE zählt live |
+| 4 | Sensor Stack Portierung (Legacy live + neue Pipeline Shadow) | BLE zählt live, Shadow-Pipeline beobachtet mit |
 | 5 | Audio-POC + manuelle Marker (statt Auto-Erkennung) | P95 Drop-Fehler pro Route dokumentiert |
 | 6 | Crossfade + Audio-FSM + Route-Kalibrierung | Crossfade endet vor Drop |
 | 7 | TTS + Gain-Struktur (Ducking min, Limiter) | Kein Doppel-Duck, kein Clipping |
