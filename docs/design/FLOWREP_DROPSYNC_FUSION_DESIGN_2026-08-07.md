@@ -5,6 +5,17 @@
 **Basis:** `FLOWREP_DROPSYNC_FUSION_FRAGEN_ANTWORTEN_2026-08-07.md`  
 **Ziel:** Eine Gym App. Offline, Apple like poliert, 4 Tabs. Sensor optional, Musik und Timer greifen exakt ineinander. Drop landet auf die Sekunde bei Go.
 
+**Verbundene Dokumente (Pläne verweisen aufeinander):**
+
+| Dokument | Rolle |
+|---|---|
+| [`FLOWREP_DROPSYNC_FUSION_FRAGEN_ANTWORTEN_2026-08-07.md`](FLOWREP_DROPSYNC_FUSION_FRAGEN_ANTWORTEN_2026-08-07.md) | Alle Entscheidungen (5 Basis + 45 Grilling) |
+| [`WISSEN_POWERAMP_OFFTRACK_2026-08-07.md`](WISSEN_POWERAMP_OFFTRACK_2026-08-07.md) | Konzepte aus öffentlicher Doku (Audio Engine, Workout Mixing) |
+| [`OFFTRACK_AUDIO_UMBAUHANDBUCH.md`](../../../OFFTRACK_AUDIO_UMBAUHANDBUCH.md) | Technische Ausarbeitung Audio: Transitionen, Clock, Waveform, Analyse (liegt im DropSync-Repo) |
+| [`UI_UX_UMBAUHANDBUCH_TRAIN_MUSIC_DROPSYNC.md`](../../../UI_UX_UMBAUHANDBUCH_TRAIN_MUSIC_DROPSYNC.md) | Technische Ausarbeitung UI: Workout Console, Rest Console, Marker-Editor (liegt im DropSync-Repo) |
+
+**Geltungsordnung:** Dieses Design-Dokument ist die oberste Referenz für Produktentscheidungen. Die beiden Handbücher setzen es technisch um und dürfen es nicht widersprechen.
+
 ---
 
 ## 1. Vision und Prinzipien
@@ -378,34 +389,32 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 
 ---
 
-### Phase 5 – Musik Import Waveform und Marker auto (A, A, B, A)
+### Phase 5 – Audio-POC und manuelle Marker (statt Auto-Erkennung)
 
-**Ziel:** Jeder neue Song sofort waveformbereit plus Drop Kandidaten, manuell verschiebbar.
+**Ziel:** Timing-Grundformel und manuelle Marker beweisen, bevor Crossfade, Route-Kalibrierung und Auto-Erkennung draufgebaut werden (Grundprinzip Abschnitt 12).
 
 **Schritte:**
 
 1. SAF Ordner Scan bleibt, MediaStore Refresh.
 2. TrackAnalyzer Worker `track_analysis_<songId>` streaming Min/Max + RMS, Cache `track_analysis` mit analyzer_version, bucket_count 0 = Fehler fallback Zeitachse.
-3. OnsetDetection Worker `onset_detection_<songId>` Top 5 Mindestabstand 5s, schreibt `AUTO_DETECTED isEnabled=false`.
-4. Library und Now Playing Waveform zeigt Lime gespielten Anteil, Marker Ticks, Tap Drag Long Press Logik, Review Screen in Einstellungen mit Bestätigen/Verwerfen.
-5. Import Pipeline: Neuer Song -> analyse chain automatisch starten, UI zeigt pulsierenden Placeholder.
+3. Manuelle Marker: Tap Drag Long Press Logik, Review Screen in Einstellungen mit Bestätigen/Verwerfen. Keine Auto-Erkennung in dieser Phase — siehe Phase 12.
+4. Import Pipeline: Neuer Song -> Analyse-Chain (Schritt 2) automatisch starten, UI zeigt pulsierenden Placeholder.
+5. Reinen `DropLandingPlanner` in `:domain:timer` isoliert testen (Unit Tests equal power, monotony, FADE identisch, Formel `WorkStart = Go - Marker - Latenz`), fixer Platzhalter-Latenzwert genügt hier, keine Route-Kalibrierung.
 
-**Verifikation:** Import 10 Songs -> alle Waveforms sichtbar, Drops in Review, verschieben per Drag wirkt sofort, Landung nutzt neuen Punkt.
+**Verifikation:** Import 10 Songs -> alle Waveform-Daten vorhanden. Manuelle Marker per Drag setzbar/verschiebbar, Review bestätigt/verwirft. Planner-Formel gegen Unit Tests grün, P95 Drop-Fehler pro Route mit Platzhalter-Latenz erstmalig dokumentiert (Baseline für Phase 6).
 
 ---
 
-### Phase 6 – Musik Workout Kopplung mit Drop Landung (A, A, A, C, A)
+### Phase 6 – Crossfade, Audio-FSM und Route-Kalibrierung
 
-**Ziel:** Rest Musik leise, Drop knallt bei Go exakt, du hast Vorrang. Latenz wird im Hintergrund pro Route kalibriert, kein Präzisionsversprechen in der UI.
+**Ziel:** Rest Musik crossfadet sauber, Latenz wird im Hintergrund pro Route kalibriert, kein Präzisionsversprechen in der UI. Baut auf dem Planner aus Phase 5 auf.
 
 **Konzepte (aus Super-KI Review übernommen):**
 
 * **AudioClock-Abstraktion:** `Media3AudioClock` (MVP) hinter Interface, später `AudioTrackTimestampClock`. Timer basiert auf `SystemClock.elapsedRealtimeNanos()`, Drop-Start rechnet `WorkStart = Go - Marker - Latenz`.
 * **RouteProfile:** `AudioRouteProfile(routeKey, sampleRate, channels, estimatedLatencyMs, p50ErrorMs, p95ErrorMs, calibratedAt, confidence)`. `routeKey` = interner Lautsprecher / USB / Kabel / BT-Gerät + Codec + Sample-Rate. Bei Route-Wechsel, Sample-Rate-Wechsel oder Fokusverlust Profil als unsicher markieren.
-* **Latenz ohne Mikrofon:** Feste Latenz-Tabellen je Codec/BT-Gerät pflegen, wo verfügbar mit `AudioTimestamp` extrapolieren (`audibleFrame ≈ framePosition + (nowNanos - tsNano) * rate`). Kein Loopback-Messaufbau.
+* **Latenz ohne Mikrofon:** Feste Latenz-Tabellen je Codec/BT-Gerät pflegen (siehe Abschnitt 10), wo verfügbar mit `AudioTimestamp` extrapolieren (`audibleFrame ≈ framePosition + (nowNanos - tsNano) * rate`). Kein Loopback-Messaufbau.
 * **Modus intern:** `EXACT / CALIBRATED / BEST_EFFORT / UNAVAILABLE`. Bei `BEST_EFFORT` keine "millisekundengenau"-Aussage in der UI, nur dezenter Hinweis "Timing passt sich Route an".
-* **Ducking nicht additiv:** `effectiveDuckDb = min(restDuckDb, ttsDuckDb)`, nie blind -8 + -12. Rampen: Attack 20-50ms, Release 150-300ms. Kein Doppel-Ducking, Limiter am Master.
-* **Countdown-Piep-Töne statt TTS-Stimme:** 3-2-1-Go wird mit vorgerenderten Piep-Clips (Beep kurz, Beep kurz, Beep kurz, längerer Beep = Go) über den gleichen Gain-/Mixer-Pfad geplant, nicht mit System-TTS. Vor dem Countdown dekodieren, feste Audio-Frames, kein TTS-Callback als Trigger. Go ist damit ein echtes Audio-Event. (TTS als spätere Option möglich, nicht Standard.)
 * **Cue Mode:** Go ist autoritativ. Erste Rep vor Go (Toleranz 250-500ms) wird als `EARLY_START` markiert, Timer und Drop bleiben bei Go, kein Adaptive Mode im Backlog.
 * **Generation Token:** `PlaybackGeneration(id)` bei jedem Skip/Satzwechsel/Route-Wechsel erhöhen; alte geplante Audio-Events ignorieren.
 * **Verpasster Drop (Underrun):** Wenn der Drop am Go exakt verpasst wurde, nicht mehrfach nachtriggern, sondern Zustand `MISSED_UNDERRUN` setzen, Work-Song weiterlaufen lassen und automatisch den nächsten passenden Drop im Song anbieten (weiterschalten). Leiser Hinweis an Nutzer.
@@ -413,21 +422,51 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 
 **Schritte:**
 
-1. Reinen `DropLandingPlanner` in `:domain:timer` voll testen (Unit Tests equal power, monotony, FADE identisch, Formel `WorkStart = Go - Marker - Latenz`).
-2. `RestMusicCoordinator` in `:feature:player` beobachtet TimerEngine + Settings, wählt Rest Playlisten label Rest, ruft Planner, setzt Queue bei Pausenbeginn, crossfadeTo mit Dauer aus DspConfig, Equal Power.
-3. `AudioClock`-Interface + `Media3AudioClock`, RouteProfile-Store (DataStore), Latenz-Tabellen je Codec, Extrapolation via AudioTimestamp wo verfügbar, Wechsel auf BEST_EFFORT bei Underrun/Route-Wechsel.
-4. Preamp Rest Duck Default -8dB einstellbar -12 bis 0, `min()`-Logik zu TTS, Crossfade endet vor Restende, Fall Rest < Marker -> DIRECT_TO_DROP Sprung.
-5. Bei mehreren Markern wählt Planner nächsten passenden (37 B). Generation Token bei Skip/Neuplanung.
-6. Manueller Skip/Pause -> Coordinator bricht Plan für diese Pause, Schalter im Countdown togge Drop Auto pro Pause, nächste Pause wieder an.
-7. Einstellungen Abschnitt Musik in Pausen mit Label Badges, Duck Regler, Crossfade Dauer und Stil 6 Chips, Bit Perfect Hinweis, dezenter Timing-Hinweis je Route.
+1. `RestMusicCoordinator` in `:feature:player` beobachtet TimerEngine + Settings, wählt Rest Playlisten label Rest, ruft Planner aus Phase 5, setzt Queue bei Pausenbeginn, crossfadeTo mit Dauer aus DspConfig, Equal Power.
+2. `AudioClock`-Interface + `Media3AudioClock`, RouteProfile-Store (DataStore), Latenz-Tabellen je Codec, Extrapolation via AudioTimestamp wo verfügbar, Wechsel auf BEST_EFFORT bei Underrun/Route-Wechsel.
+3. Bei mehreren Markern wählt Planner nächsten passenden (37 B). Generation Token bei Skip/Neuplanung.
+4. Manueller Skip/Pause -> Coordinator bricht Plan für diese Pause, Schalter im Countdown togge Drop Auto pro Pause, nächste Pause wieder an.
 
-**Verifikation:** Rest 90s Marker 47s -> Start Work 43s nach Rest Start (minus Latenz), 3s Xfade fertig bei 90s Drop voll. Rest 60s Marker 80s -> Sprung direkt zum Drop ohne Intro, kein Knacksen. Route-Wechsel während Countdown -> Profil unsicher, BEST_EFFORT, keine kaputte Planung. Skip invalidiert alte Events via Generation. Underrun beim Drop -> MISSED_UNDERRUN, Work läuft weiter, nächster Drop wird weitergeschaltet, kein Mehrfach-Trigger.
+**Verifikation:** Rest 90s Marker 47s -> Start Work 43s nach Rest Start (minus kalibrierte Latenz), 3s Xfade fertig bei 90s Drop voll. Rest 60s Marker 80s -> Sprung direkt zum Drop ohne Intro, kein Knacksen. Route-Wechsel während Countdown -> Profil unsicher, BEST_EFFORT, keine kaputte Planung. Skip invalidiert alte Events via Generation. Underrun beim Drop -> MISSED_UNDERRUN, Work läuft weiter, nächster Drop wird weitergeschaltet, kein Mehrfach-Trigger. P95 Drop-Fehler pro Route gegenüber Phase-5-Baseline verbessert.
 
 ---
 
-### Phase 7 – Train Hero Politur (A, hybrid, A, A)
+### Phase 7 – TTS-Ersatz und Gain-Struktur
 
-**Ziel:** Der Screen den man 95 Prozent sieht ist Apple like fertig.
+**Ziel:** Countdown und Ducking sauber, kein Doppel-Ducking, kein Clipping.
+
+**Konzepte:**
+
+* **Ducking nicht additiv:** `effectiveDuckDb = min(restDuckDb, ttsDuckDb)`, nie blind -8 + -12. Rampen: Attack 20-50ms, Release 150-300ms. Kein Doppel-Ducking, Limiter am Master.
+* **Countdown-Piep-Töne statt TTS-Stimme:** 3-2-1-Go wird mit vorgerenderten Piep-Clips (Beep kurz, Beep kurz, Beep kurz, längerer Beep = Go) über den gleichen Gain-/Mixer-Pfad geplant, nicht mit System-TTS. Vor dem Countdown dekodieren, feste Audio-Frames, kein TTS-Callback als Trigger. Go ist damit ein echtes Audio-Event. (TTS als spätere Option möglich, nicht Standard.)
+
+**Schritte:**
+
+1. Preamp Rest Duck Default -8dB einstellbar -12 bis 0, `min()`-Logik zu TTS, Crossfade endet vor Restende (Mechanik aus Phase 6), Fall Rest < Marker -> DIRECT_TO_DROP Sprung.
+2. Countdown-Piep-Clips vorrendern und in den Gain-/Mixer-Pfad aus Phase 6 einhängen.
+3. Einstellungen Abschnitt Musik in Pausen mit Label Badges, Duck Regler, Crossfade Dauer und Stil 6 Chips, Bit Perfect Hinweis, dezenter Timing-Hinweis je Route.
+
+**Verifikation:** Kein Doppel-Ducking messbar (`effectiveDuckDb` = min beider Quellen). Kein Clipping am Master-Limiter. Countdown-Beeps laufen als echtes Audio-Event, nicht als TTS-Callback, Go landet exakt auf dem letzten Beep.
+
+---
+
+### Phase 8 – Waveform Rendering, Scrubbing und Marker-UI
+
+**Ziel:** Waveform sieht gut aus und lässt sich bedienen, nicht nur Rohdaten aus Phase 5.
+
+**Schritte:**
+
+1. Library und Now-Playing-Waveform zeigt Lime gespielten Anteil auf Basis der `track_analysis`-Daten aus Phase 5.
+2. Marker-Ticks visuell auf der Waveform, Scrubbing performant.
+3. Tap/Drag/Long-Press-Interaktion aus Phase 5 an die gerenderte Waveform anbinden (vorher nur Datenmodell, jetzt sichtbar/bedienbar).
+
+**Verifikation:** 60fps beim Scrubben, Marker sichtbar direkt auf der Waveform setzbar, Landung aus Phase 6 nutzt den per Drag verschobenen Punkt.
+
+---
+
+### Phase 9 – Train Hero und Verlauf Politur (A, hybrid, A, A, B, A)
+
+**Ziel:** Der Screen den man 95 Prozent sieht ist Apple like fertig, Verlauf motiviert ohne Analyse Labyrinth.
 
 **Schritte:**
 
@@ -436,27 +475,16 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 3. Mini Player Bar mit Badges, Swipe Pager Train/Music/Verlauf, HorizontalPager wie Library.
 4. Leer Zustände mit CTA statt nur Text, Skeleton statt CircularProgress, Fehlertexte in App Stimme.
 5. Barrierefreiheit: 48dp Buttons, stateDescription für Slider.
+6. Verlauf Screen Liste nach Tag, Tagesvolumen Summe, Linien Chart Volumen über Zeit mit fl_chart oder Canvas animiert, PR Abzeichen Lime.
+7. Tap Satz Sheet ändern/löschen mit Undo, danach Domain rechnet PR neu.
+8. Detail pro Übung als Filter Chip oben, nicht als extra Tab.
+9. Leer Zustand mit CTA Neue Übung anlegen.
 
-**Verifikation:** Kompletter Flow Verbinden -> Kalibrieren -> Zählen -> Satz fertig -> Pause mit Musik -> Go mit Drop -> nächster Satz ohne Bruch, TalkBack lesbar, 200% Schrift ok.
-
----
-
-### Phase 8 – Verlauf schlank (A, B, A)
-
-**Ziel:** Motivation ohne Analyse Labyrinth.
-
-**Schritte:**
-
-1. Verlauf Screen Liste nach Tag, Tagesvolumen Summe, Linien Chart Volumen über Zeit mit fl_chart oder Canvas animiert, PR Abzeichen Lime.
-2. Tap Satz Sheet ändern/löschen mit Undo, danach Domain rechnet PR neu.
-3. Detail pro Übung als Filter Chip oben, nicht als extra Tab.
-4. Leer Zustand mit CTA Neue Übung anlegen.
-
-**Verifikation:** Charts laden bei >5 Sätzen korrekt, Undo stellt wieder her.
+**Verifikation:** Kompletter Flow Verbinden -> Kalibrieren -> Zählen -> Satz fertig -> Pause mit Musik -> Go mit Drop -> nächster Satz ohne Bruch, TalkBack lesbar, 200% Schrift ok. Charts laden bei >5 Sätzen korrekt, Undo stellt wieder her.
 
 ---
 
-### Phase 9 – Berechtigungen und First Start (B, C)
+### Phase 10 – Berechtigungen und First Start (B, C)
 
 **Ziel:** Beim ersten Start alles auf einmal, danach Xiaomi sicher.
 
@@ -470,7 +498,7 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 
 ---
 
-### Phase 10 – Klang Keller (A)
+### Phase 11 – Klang Keller (A)
 
 **Ziel:** Klang nur in Einstellungen, aber vollständig.
 
@@ -482,6 +510,19 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 4. ReplayGain ist NICHT in v1. Als Option unter Audio in Einstellungen vorgemerkt (später möglich), Standard bleibt aus, kein automatischer Lautheitsangleich.
 
 **Verifikation:** Preset Wechsel wirkt sofort, Bit Perfect bypassed DSP Float und Crossfade, Hinweis sichtbar.
+
+---
+
+### Phase 12 – Auto-Drop-Erkennung und große Analyse-Queue
+
+**Ziel:** Auto-Erkennung erst wenn manuelle Marker (Phase 5) und die komplette Audio-Kette (Phasen 6-8) bewiesen sind, nicht vorher (Grundprinzip Abschnitt 12).
+
+**Schritte:**
+
+1. `OnsetDetection` Worker `onset_detection_<songId>` Top 5 Mindestabstand 5s, schreibt Kandidaten mit `AUTO_DETECTED isEnabled=false` (Nutzer bestätigt/verwirft über den Review-Screen aus Phase 5/8).
+2. Skalierung auf große Bibliotheken nach dem WorkManager-Modell aus Abschnitt 11a (PENDING/RUNNING/DONE/FAILED_RETRYABLE/FAILED_PERMANENT/STALE/CANCELLED, Priorität angefordert > zuletzt gespielt > aktuelle Playlist > restliche Bibliothek) — nicht 1.000 Songs in einem unteilbaren Worker.
+
+**Verifikation:** Auto-Kandidaten erscheinen deaktiviert im Review-Screen, ändern nichts ohne Bestätigung. Große Bibliothek (>500 Songs) blockiert App-Start nicht, Fortschritt persistiert bei Abbruch.
 
 ---
 
@@ -584,31 +625,6 @@ Kamera Pose, Routinen, Sessions, Export, Herz, Velocity UI, RPE, Bodyweight, lbs
 1. Dieses Dokument reviewen.
 2. Danach `docs/plans/YYYY-MM-DD-fusion-foundation-plan.md` per GSD Plan Phase schreiben.
 3. Phase 0 starten, dann 1 bis 12 in Reihenfolge, jede Phase endet mit Device Check.
-
----
-
-## 11. Risiken und Antworten
-
-* HyperOS MTU 517 Bug -> Require 185 anfordern aber 517 akzeptieren, Protokoll v2 53 Byte passt.
-* Xiaomi killt Service -> Foreground Priority + Notification sticky, Reconnect mit Dedup.
-* Waveform Analyse langsam -> OneTimeWork dedup, Cache mit Version, pulsierender Placeholder.
-* Drop Erkennung daneben -> nur Kandidaten disabled, Review Pflicht, Primary Logik nächster passender.
-* Keine Sessions verwirrt Filter -> Verlauf gruppiert nur datumsmäßig, kein extra Modell.
-* Flutter zu Kotlin Port Fehler -> Parser Tests gegen FlowRep Fixtures 1:1 übernehmen.
-
----
-
-## 12. Was bewusst nicht drin ist
-
-Kamera Pose, Routinen, Sessions, Export, Herz, Velocity UI, RPE, Bodyweight, lbs, starke Gamification, Social, Streaming. Alles später per ADR.
-
----
-
-## 13. Nächste Schritte
-
-1. Dieses Dokument reviewen.
-2. Danach `docs/plans/YYYY-MM-DD-fusion-foundation-plan.md` per GSD Plan Phase schreiben.
-3. Phase 0 starten, dann 1 bis 10 in Reihenfolge, jede Phase endet mit Device Check.
 
 ---
 
