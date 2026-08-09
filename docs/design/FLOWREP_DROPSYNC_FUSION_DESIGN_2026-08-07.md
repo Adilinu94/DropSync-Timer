@@ -292,6 +292,8 @@ Liste Gruppiert nach Tag, je Satz Zeile `10:42 Bankdrücken 80 kg x 8 = 640 kg V
 
 ## 9. Phasenplan
 
+> **Hinweis:** Phase 0 bis 4 stimmen mit Abschnitt 12 überein. Ab Phase 5 gilt die neue Reihenfolge aus Abschnitt 12 (Audio-Fundament vor Crossfade vor Waveform vor Auto-Erkennung) — die Detailschritte für Phase 5 bis 10 unten sind der alte Stand vor der Super-KI-Review und müssen noch auf Phase 5 bis 12 umgeschrieben werden.
+
 ### Phase 0 – Repo Merge und Fundament (Vorarbeit)
 
 **Ziel:** DropSync bleibt Basis, FlowRep Archive wird lesbar, Build grün.
@@ -562,33 +564,6 @@ Kamera Pose, Routinen, Sessions, Export, Herz, Velocity UI, RPE, Bodyweight, lbs
 1. Dieses Dokument reviewen.
 2. Danach `docs/plans/YYYY-MM-DD-fusion-foundation-plan.md` per GSD Plan Phase schreiben.
 3. Phase 0 starten, dann 1 bis 12 in Reihenfolge, jede Phase endet mit Device Check.
-
----
-
-## 11. Risiken und Antworten
-
-* HyperOS MTU 517 Bug -> Require 185 anfordern aber 517 akzeptieren, Protokoll v2 53 Byte passt.
-* Xiaomi killt Service -> Foreground Priority + Notification sticky, Reconnect mit Dedup.
-* Waveform Analyse langsam -> OneTimeWork dedup, Cache mit Version, pulsierender Placeholder.
-* Drop Erkennung daneben -> nur Kandidaten disabled, Review Pflicht, Primary Logik nächster passender.
-* Keine Sessions verwirrt Filter -> Verlauf gruppiert nur datumsmäßig, kein extra Modell.
-* Flutter zu Kotlin Port Fehler -> Parser Tests gegen FlowRep Fixtures 1:1 übernehmen.
-
----
-
-## 12. Was bewusst nicht drin ist
-
-Kamera Pose, Routinen, Sessions, Export, Herz, Velocity UI, RPE, Bodyweight, lbs, starke Gamification, Social, Streaming. Alles später per ADR.
-
----
-
-## 13. Nächste Schritte
-
-1. Dieses Dokument reviewen.
-2. Danach `docs/plans/YYYY-MM-DD-fusion-foundation-plan.md` per GSD Plan Phase schreiben.
-3. Phase 0 starten, dann 1 bis 10 in Reihenfolge, jede Phase endet mit Device Check.
-
----
 
 ## Anhang: Ton und Copy
 
